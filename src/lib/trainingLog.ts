@@ -10,22 +10,46 @@ import { collapseHistory, type ExerciseData, type HistoryExerciseRow, type Histo
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the browser and server clients differ only in schema generics
 export type LogClient = Pick<SupabaseClient<any, any, any>, "from">;
 
-/** Loads every logged set and collapses it into the per-exercise history the app computes from. */
-export async function fetchHistory(client: LogClient): Promise<Record<string, ExerciseData>> {
-  const [exercisesRes, setsRes] = await Promise.all([
-    client.from("exercises").select("id, name, muscle_group, is_compound"),
-    client
+/** Rows asked for per page; the database returns at most its own cap (1000 by default). */
+const PAGE = 1000;
+
+type JoinedRow = Omit<HistorySetRow, "date"> & { sessions: { date: string } };
+
+/**
+ * Every logged set, in set_no order. The database caps one reply at 1000 rows,
+ * so a long log is read page by page; ordering by id after set_no keeps the
+ * pages from overlapping or skipping rows.
+ */
+async function fetchAllSets(client: LogClient): Promise<JoinedRow[]> {
+  const rows: JoinedRow[] = [];
+  for (let from = 0; ; ) {
+    const { data, error } = await client
       .from("sets")
       .select("exercise_id, session_id, set_no, weight, reps, rpe, felt_note, sessions!inner(date)")
-      .order("set_no"),
+      .order("set_no")
+      .order("id")
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    const page = (data ?? []) as unknown as JoinedRow[];
+    // Stop on an empty page rather than a short one: a project whose cap is
+    // set below PAGE returns short pages that are not the end.
+    if (!page.length) return rows;
+    rows.push(...page);
+    from += page.length;
+  }
+}
+
+/** Loads every logged set and collapses it into the per-exercise history the app computes from. */
+export async function fetchHistory(client: LogClient): Promise<Record<string, ExerciseData>> {
+  const [exercisesRes, sets] = await Promise.all([
+    client.from("exercises").select("id, name, muscle_group, is_compound"),
+    fetchAllSets(client),
   ]);
   if (exercisesRes.error) throw exercisesRes.error;
-  if (setsRes.error) throw setsRes.error;
 
-  type JoinedRow = Omit<HistorySetRow, "date"> & { sessions: { date: string } };
   return collapseHistory(
     (exercisesRes.data ?? []) as unknown as HistoryExerciseRow[],
-    ((setsRes.data ?? []) as unknown as JoinedRow[]).map((row) => ({ ...row, date: row.sessions.date }))
+    sets.map((row) => ({ ...row, date: row.sessions.date }))
   );
 }
 
