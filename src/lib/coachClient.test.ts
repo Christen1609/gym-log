@@ -120,3 +120,20 @@ describe("applyCoachProposal after the write succeeds", () => {
     expect(calls.some((c) => c.startsWith("appendCoachMessage"))).toBe(false);
   });
 });
+
+describe("applyCoachProposal with no signal", () => {
+  it("finishes a queued cardio entry even though the cardio reload fails offline", async () => {
+    const { writer } = fakeWriter();
+    writer.loadCardio = async () => {
+      throw new Error("Failed to fetch");
+    };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const out = await applyCoachProposal(
+      { id: "4", type: "log_cardio", date: TODAY, kind: "Run", minutes: 20, distanceKm: 3, note: null },
+      { today: TODAY, units: "kg", signedIn: true, writer }
+    );
+    expect(out.loggedToday?.name).toBe("Cardio");
+    expect(out.cardio).toBeUndefined();
+    vi.restoreAllMocks();
+  });
+});

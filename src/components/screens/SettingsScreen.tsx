@@ -209,7 +209,7 @@ export function SettingsScreen({ state }: { state: GymLogState }) {
             <div>
               <div style={{ fontSize: 14.5, fontWeight: 600 }}>Reminders</div>
               <div style={{ fontSize: 11.5, opacity: 0.55 }}>
-                {"A nudge at 6pm when you're two days past your last session."}
+                {"A 6pm nudge when two days pass without training — or today, if nothing's logged yet."}
               </div>
             </div>
             <div className="seg2">
@@ -217,6 +217,24 @@ export function SettingsScreen({ state }: { state: GymLogState }) {
                 On
               </button>
               <button data-active={state.reminders ? "false" : "true"} onClick={() => void state.setReminders(false)}>
+                Off
+              </button>
+            </div>
+          </div>
+        )}
+        {state.nativeApp && (
+          <div className="card" style={{ padding: 16, marginBottom: 11, gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 14.5, fontWeight: 600 }}>Apple Health</div>
+              <div style={{ fontSize: 11.5, opacity: 0.55 }}>
+                Saves workouts you time with the clock, and cardio, to the Health app.
+              </div>
+            </div>
+            <div className="seg2">
+              <button data-active={state.health ? "true" : "false"} onClick={() => void state.setHealth(true)}>
+                On
+              </button>
+              <button data-active={state.health ? "false" : "true"} onClick={() => void state.setHealth(false)}>
                 Off
               </button>
             </div>

@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>WKAppBoundDomains</key>
+	<array>
+		<string>gym-log-eight.vercel.app</string>
+		<string>duxqfwcxdmezwgxddaed.supabase.co</string>
+		<string>notion.so</string>
+		<string>www.notion.so</string>
+		<string>api.notion.com</string>
+	</array>
   <key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
@@ -24,6 +32,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Gym Log doesn&apos;t read your Health data; iOS asks for this alongside saving workouts.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Gym Log saves the workouts you log to Apple Health, if you turn it on in Settings.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

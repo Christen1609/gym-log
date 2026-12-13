@@ -19,6 +19,8 @@ import {
   unnotedGaps,
   cardioSummary,
   nextReminderAt,
+  restRemaining,
+  sessionMinutes,
   formatHistDate,
   readAiConsent,
   type AiConsent,
@@ -34,6 +36,7 @@ import { recoveryTokensFromHash } from "@/lib/recovery";
 import {
   appendCoachMessage,
   deleteAccount as deleteAccountData,
+  clientIdExists,
   correctSets,
   importHistory,
   loadCardio,
@@ -45,6 +48,7 @@ import {
   removeSets,
   saveProfile,
   saveSet,
+  setInput,
   seedIfEmpty,
   type CoachProfile,
 } from "@/lib/db";
@@ -53,11 +57,28 @@ import { coachContext, loggedLine, nudgeDue, resolveToday } from "@/lib/today";
 import { applyCoachProposal, requestCheckin, requestCoachReply, requestExerciseJudgment, type LogWriter } from "@/lib/coachClient";
 import { isNativeApp } from "@/lib/native";
 import {
+  LAST_USER_KEY,
+  QUEUE_KEY,
+  cacheKey,
+  dequeue,
+  enqueue,
+  isNetworkError,
+  itemsForUser,
+  offlineFallback,
+  readCache,
+  readQueue,
+  writeOrQueue,
+  type QueueItem,
+} from "@/lib/offline";
+import {
   cancelReminder,
+  cancelRestDone,
   requestReminderPermission,
   scheduleReminder,
+  scheduleRestDone,
   tapHaptic,
 } from "@/lib/nativeExtras";
+import { requestHealth, saveWorkoutToHealth, setWidgetData } from "@/lib/nativeBridge";
 import {
   TOKEN_KEY as NOTION_TOKEN_KEY,
   deleteOauthConnection,
@@ -133,8 +154,104 @@ const LOG_WRITER: LogWriter = { logSets, logCardio, correctSets, removeSets, loa
 const STORAGE_KEY = "gymlog:v1";
 const CONSENT_KEY = "gymlog.aiConsent";
 const REMINDERS_KEY = "gymlog.reminders";
+const WORKOUT_KEY = "gymlog.workout";
+const HEALTH_KEY = "gymlog.health";
 /** Every key this app writes to localStorage; cleared when the account is deleted. */
-const LOCAL_KEYS = [STORAGE_KEY, NOTION_TOKEN_KEY, CONSENT_KEY, REMINDERS_KEY];
+const LOCAL_KEYS = [STORAGE_KEY, NOTION_TOKEN_KEY, CONSENT_KEY, REMINDERS_KEY, WORKOUT_KEY, HEALTH_KEY, QUEUE_KEY, LAST_USER_KEY];
+
+function isOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+function loadQueue(): QueueItem[] {
+  try {
+    return readQueue(window.localStorage.getItem(QUEUE_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function storeQueue(queue: QueueItem[]): void {
+  try {
+    window.localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    /* storage unavailable: the write stays only in memory */
+  }
+}
+
+/** Removes every per-user offline history copy kept on this device. */
+function clearHistoryCaches(): void {
+  try {
+    const prefix = cacheKey("");
+    for (const key of Object.keys(window.localStorage)) {
+      if (key.startsWith(prefix)) window.localStorage.removeItem(key);
+    }
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function newQueueId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function newClientId(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : newQueueId();
+}
+
+/** Keeps a write for later. Native app only, and only with a known user; returns the new queue length or null. */
+function queueWrite(userId: string | null, item: Pick<QueueItem, "kind" | "payload">): number | null {
+  if (!userId || !isNativeApp()) return null;
+  const next = enqueue(loadQueue(), { id: newQueueId(), userId, clientId: newClientId(), ...item } as QueueItem);
+  storeQueue(next);
+  return next.length;
+}
+
+/** How many queued writes belong to this user (others' stay hidden until they sign in). */
+function pendingFor(userId: string | null): number {
+  return userId ? itemsForUser(loadQueue(), userId).length : 0;
+}
+
+function readLastUser(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_USER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+let flushing = false;
+
+/**
+ * Replays queued writes in order. Each is removed on success; the first network
+ * failure stops the run (signal is still gone); any other error drops the item
+ * so one bad write cannot block the rest. Returns how many were written.
+ */
+async function replayQueue(userId: string): Promise<number> {
+  if (flushing) return 0;
+  flushing = true;
+  let written = 0;
+  try {
+    // Only this user's writes; anyone else's stay queued for their next sign-in.
+    for (const item of itemsForUser(loadQueue(), userId)) {
+      try {
+        // A replay whose first attempt already landed (response lost) is done.
+        if (!(await clientIdExists(item.kind, userId, item.clientId))) {
+          if (item.kind === "set") await logSets(item.payload, item.clientId);
+          else await logCardio(item.payload, item.clientId);
+          written++;
+        }
+      } catch (err) {
+        if (isNetworkError(err, isOnline())) break;
+        console.error("Dropping a queued write the server rejected", err);
+      }
+      storeQueue(dequeue(loadQueue(), item.id));
+    }
+  } finally {
+    flushing = false;
+  }
+  return written;
+}
 
 function loadPersisted(): Partial<PersistedState> {
   if (typeof window === "undefined") return {};
@@ -217,12 +334,31 @@ export function useGymLog() {
   const [recovering, setRecovering] = useState(false);
   // Native-only: the iOS shell's daily reminder. Off until the lifter turns it on.
   const [reminders, setRemindersOn] = useState(false);
+  // Native-only: write workouts and cardio to Apple Health. Off until turned on.
+  const [health, setHealthOn] = useState(false);
   // Computed after mount (see the hydration effect) so server and first client render match.
   const [nativeApp, setNativeApp] = useState(false);
   const [history, setHistory] = useState<Record<string, ExerciseData>>(EX);
   const [syncing, setSyncing] = useState(false);
+  // True once a signed-in sync has pulled the account's real history. The
+  // reminder waits for it so it never judges the seed data.
+  const [syncedOnce, setSyncedOnce] = useState(false);
+  // The running workout clock: when it started, and the day it belongs to.
+  const [workout, setWorkout] = useState<{ startedAt: number; day: string } | null>(null);
+  // Rest ends at an absolute timestamp, so it keeps counting through a locked
+  // screen (not persisted). `nowMs` is the display clock, ticked below only
+  // while a workout or a rest is active.
+  const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(0);
   const [profile, setProfile] = useState<CoachProfile | null>(null);
   const [cardio, setCardio] = useState<CardioEntry[]>([]);
+  // Writes saved on this device that have not reached the server yet.
+  const [pendingCount, setPendingCount] = useState(0);
+  // Native only: running from the cached copy because the token expired with no signal.
+  const [offlineMode, setOfflineMode] = useState(false);
+  const offlineRef = useRef(false);
+  // The signed-in (or offline-fallback) user, for tagging queued writes.
+  const userIdRef = useRef<string | null>(null);
 
   // Progressive enhancement: seed with the fallback copy immediately (so the
   // app matches the prototype offline with zero flicker), then let the real
@@ -282,7 +418,31 @@ export function useGymLog() {
     } catch {
       /* storage unavailable — reminders stay off */
     }
+    try {
+      setHealthOn(window.localStorage.getItem(HEALTH_KEY) === "on");
+    } catch {
+      /* storage unavailable — health stays off */
+    }
+    // The workout clock only resumes on the day it started.
+    try {
+      const w = JSON.parse(window.localStorage.getItem(WORKOUT_KEY) ?? "null") as {
+        startedAt?: unknown;
+        day?: unknown;
+      } | null;
+      if (w && typeof w.startedAt === "number" && typeof w.day === "string" && w.day === localISODate()) {
+        setWorkout({ startedAt: w.startedAt, day: w.day });
+        setNowMs(Date.now());
+      }
+    } catch {
+      /* storage unavailable or unreadable — no clock to resume */
+    }
     setNativeApp(isNativeApp());
+    try {
+      const last = JSON.parse(readLastUser() ?? "null") as { id?: unknown } | null;
+      setPendingCount(pendingFor(last && typeof last.id === "string" ? last.id : null));
+    } catch {
+      /* unreadable last user: the count fills in after sign-in */
+    }
     setHydrated(true);
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -293,14 +453,51 @@ export function useGymLog() {
     if (!isSupabaseConfigured) return;
     const supabase = getSupabaseClient();
 
+    const setOffline = (on: boolean) => {
+      offlineRef.current = on;
+      setOfflineMode(on);
+    };
+
+    // Expired token, no signal, native app: stay signed in on the cached copy.
+    const enterOffline = (id: string) => {
+      userIdRef.current = id;
+      setOffline(true);
+      setAuthed(true);
+      setSyncing(false);
+      try {
+        const cached = readCache(window.localStorage.getItem(cacheKey(id)));
+        if (cached) {
+          setHistory(cached.history);
+          setCardio(cached.cardio);
+          setSyncedOnce(true);
+        }
+      } catch {
+        /* unreadable cache: stay on seed data */
+      }
+      setPendingCount(pendingFor(userIdRef.current));
+    };
+
+    const fallbackFor = (hasSession: boolean): string | null =>
+      offlineFallback({ hasSession, online: isOnline(), native: isNativeApp(), lastUserRaw: readLastUser() });
+
     const sync = async (signedIn: boolean) => {
+      setOffline(false);
       setAuthed(signedIn);
       if (!signedIn) {
+        userIdRef.current = null;
         setHistory(EX);
         setCardio([]);
+        setSyncedOnce(false);
         return;
       }
       setSyncing(true);
+      let userId: string | null = null;
+      try {
+        userId = (await supabase.auth.getSession()).data.session?.user.id ?? null;
+      } catch {
+        /* no session readable: no cache either */
+      }
+      userIdRef.current = userId;
       // An OAuth Notion connection lives on the account; it wins over any
       // manually pasted token on this device.
       void fetchOauthConnection().then((conn) => {
@@ -308,16 +505,43 @@ export function useGymLog() {
       });
       try {
         await seedIfEmpty();
+        if (userId) await replayQueue(userId);
+        setPendingCount(pendingFor(userIdRef.current));
         const h = await loadHistory();
         setHistory(h);
-        void loadCardio()
-          .then(setCardio)
-          .catch((err) => console.error("Cardio load failed", err));
+        let freshCardio: CardioEntry[] | null = null;
+        try {
+          freshCardio = await loadCardio();
+          setCardio(freshCardio);
+        } catch (err) {
+          console.error("Cardio load failed", err);
+        }
+        // Keep the last good copy for offline launches.
+        if (userId && isNativeApp()) {
+          try {
+            const prev = readCache(window.localStorage.getItem(cacheKey(userId)));
+            window.localStorage.setItem(
+              cacheKey(userId),
+              JSON.stringify({ history: h, cardio: freshCardio ?? prev?.cardio ?? [], savedAt: Date.now() })
+            );
+          } catch {
+            /* storage full or unavailable: an offline launch just starts from seed data */
+          }
+        }
+
+        if (userId && isNativeApp()) {
+          try {
+            window.localStorage.setItem(LAST_USER_KEY, JSON.stringify({ id: userId }));
+          } catch {
+            /* storage unavailable: an expired-token offline launch will show sign-in */
+          }
+        }
 
         // The coach's memory: reopen the saved conversation and profile.
         const [stored, prof] = await Promise.all([loadChatMessages(), loadProfile()]);
         if (stored.length) setMsgs(stored.map((m) => ({ id: msgIdRef.current++, who: m.who, text: m.text })));
         setProfile(prof);
+        setSyncedOnce(true);
 
         // Weekly check-in: the coach speaks first when a week has passed.
         // Fire-and-forget so sign-in never waits on Gemini.
@@ -330,8 +554,21 @@ export function useGymLog() {
           if (text) setMsgs((m) => m.concat({ id: msgIdRef.current++, who: "coach", text }));
         })();
       } catch (err) {
-        // Leave the seeded history in place so the app stays usable.
+        // Leave the seeded history in place so the app stays usable, unless
+        // there is no signal and this device kept the last synced copy.
         console.error("Supabase sync failed", err);
+        if (userId && isNativeApp() && isNetworkError(err, isOnline())) {
+          try {
+            const cached = readCache(window.localStorage.getItem(cacheKey(userId)));
+            if (cached) {
+              setHistory(cached.history);
+              setCardio(cached.cardio);
+              setSyncedOnce(true);
+            }
+          } catch {
+            /* unreadable cache: stay on seed data */
+          }
+        }
       } finally {
         setSyncing(false);
       }
@@ -352,13 +589,52 @@ export function useGymLog() {
 
     supabase.auth
       .getSession()
-      .then(({ data }: { data: { session: Session | null } }) => void sync(Boolean(data.session)));
+      .then(({ data }: { data: { session: Session | null } }) => {
+        const id = fallbackFor(Boolean(data.session));
+        if (id) enterOffline(id);
+        else void sync(Boolean(data.session));
+      });
     const { data: sub } = supabase.auth.onAuthStateChange((event: AuthChangeEvent, session: Session | null) => {
       // A password-reset link signs the lifter in, then asks them to set a new password.
       if (event === "PASSWORD_RECOVERY") setRecovering(true);
-      void sync(Boolean(session));
+      // A deliberate sign-out never falls back to the cached user.
+      const id = event === "SIGNED_OUT" ? null : fallbackFor(Boolean(session));
+      if (id) enterOffline(id);
+      else void sync(Boolean(session));
     });
-    return () => sub.subscription.unsubscribe();
+    // Signal is back: send what was saved offline, then refresh history.
+    const onOnline = () => {
+      void (async () => {
+        if (offlineRef.current) {
+          // Back online after running on the cache: a real session means a normal
+          // sync (which also flushes the queue); none means sign in again.
+          try {
+            const { data } = await supabase.auth.getSession();
+            await sync(Boolean(data.session));
+          } catch (err) {
+            console.error("Re-check after reconnect failed", err);
+          }
+          return;
+        }
+        if (loadQueue().length === 0) return;
+        try {
+          const { data } = await supabase.auth.getSession();
+          if (!data.session) return;
+          if ((await replayQueue(data.session.user.id)) > 0) {
+            setHistory(await loadHistory());
+            void loadCardio().then(setCardio).catch(() => {});
+          }
+        } catch (err) {
+          console.error("Sync after reconnect failed", err);
+        }
+        setPendingCount(pendingFor(userIdRef.current));
+      })();
+    };
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -381,6 +657,17 @@ export function useGymLog() {
       /* storage unavailable — non-fatal */
     }
   }, [hydrated, logged, units, voice, rpeAsk, theme, dayOverride, dayOverrideOn, loggedPromptOn, loggedOn, gapsDismissed]);
+
+  // The workout clock is kept across reloads; the day check happens on load.
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (workout) window.localStorage.setItem(WORKOUT_KEY, JSON.stringify(workout));
+      else window.localStorage.removeItem(WORKOUT_KEY);
+    } catch {
+      /* storage unavailable — the clock just won't survive a reload */
+    }
+  }, [hydrated, workout]);
 
   useEffect(() => {
     const refreshToday = () => setTodayInfo(getTodayInfo());
@@ -495,12 +782,18 @@ export function useGymLog() {
     // The optimistic row above stays put if the write fails, so nothing the
     // user just entered disappears from the screen.
     if (isSupabaseConfigured && authed) {
+      const date = localISODate();
       void (async () => {
         try {
-          await saveSet(parsed);
+          await saveSet(parsed, date);
           setHistory(await loadHistory());
         } catch (err) {
           console.error("Failed to save set", err);
+          // No signal: keep it, with the day it was logged, and send it later.
+          if (isNetworkError(err, isOnline())) {
+            const n = queueWrite(userIdRef.current, { kind: "set", payload: setInput(parsed, date) });
+            if (n !== null) setPendingCount(pendingFor(userIdRef.current));
+          }
         }
       })();
     }
@@ -659,7 +952,10 @@ export function useGymLog() {
     setNotionConn(null);
     setNotionPages(null);
     setRemindersOn(false);
+    setHealthOn(false);
     await cancelReminder();
+    void setWidgetData("", null);
+    clearHistoryCaches();
     await getSupabaseClient().auth.signOut({ scope: "local" });
     // Start clean: the deleted account's sets, chat and profile are still in
     // memory, and the persist effect may already have written some back.
@@ -671,6 +967,22 @@ export function useGymLog() {
       }
     }
     window.location.reload();
+  }, []);
+
+  // Plain sign-out: forget this device's copy of the account (history cache,
+  // last user, workout clock, widget) but keep queued writes. They belong to
+  // that user and replay on their next sign-in.
+  const signOut = useCallback(async () => {
+    clearHistoryCaches();
+    try {
+      window.localStorage.removeItem(LAST_USER_KEY);
+      window.localStorage.removeItem(WORKOUT_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    setWorkout(null);
+    void setWidgetData("", null);
+    await getSupabaseClient().auth.signOut();
   }, []);
 
   // Sets the new password on the recovery session; the app then carries on as normal.
@@ -687,6 +999,17 @@ export function useGymLog() {
     setRemindersOn(next);
     try {
       window.localStorage.setItem(REMINDERS_KEY, next ? "on" : "off");
+    } catch {
+      /* storage unavailable — the choice still holds for this visit */
+    }
+  }, []);
+
+  // Turning Health on asks for write permission first; a refusal leaves it off.
+  const setHealth = useCallback(async (on: boolean) => {
+    const next = on ? await requestHealth() : false;
+    setHealthOn(next);
+    try {
+      window.localStorage.setItem(HEALTH_KEY, next ? "on" : "off");
     } catch {
       /* storage unavailable — the choice still holds for this visit */
     }
@@ -742,13 +1065,78 @@ export function useGymLog() {
 
   const { daysSinceLast, workoutUnlogged, dayTitle, lastTrainingISO } = today;
 
+  // Offline shell: native app only. The website never registers a worker.
+  useEffect(() => {
+    if (!nativeApp || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register("/sw.js").catch((err) => console.error("Service worker failed", err));
+  }, [nativeApp]);
+
   // Keeps the one pending reminder pointed at the next due moment. Re-runs when
   // the last training date moves (a logged session) or the rotation day changes.
+  // Waits while a sync is running and until the first real sync has finished,
+  // so it never schedules from the seed data.
   useEffect(() => {
-    if (!reminders || !nativeApp) return;
+    if (!reminders || !nativeApp || syncing || !syncedOnce) return;
     const at = nextReminderAt(lastTrainingISO, new Date());
     if (at) void scheduleReminder(at, dayTitle);
-  }, [reminders, nativeApp, lastTrainingISO, dayTitle]);
+  }, [reminders, nativeApp, syncing, syncedOnce, lastTrainingISO, dayTitle]);
+
+  // Home-screen widget: the rotation day and the last training date (the widget
+  // works out "days since" itself). Written after the first real sync, and again
+  // whenever either value moves (i.e. after a save).
+  useEffect(() => {
+    if (!nativeApp || !syncedOnce) return;
+    void setWidgetData(dayTitle, lastTrainingISO);
+  }, [nativeApp, syncedOnce, dayTitle, lastTrainingISO]);
+
+  // ── workout clock + rest timer ────────────────────────────────────────
+  const startWorkout = useCallback(() => {
+    const t = Date.now();
+    setWorkout({ startedAt: t, day: localISODate(new Date(t)) });
+    setNowMs(t);
+  }, []);
+
+  const cancelRest = useCallback(() => {
+    setRestEndsAt(null);
+    void cancelRestDone();
+  }, []);
+
+  // Finishing the workout also ends any rest still running. A strength session
+  // goes to Health only when the clock was running and something was logged.
+  const endWorkout = useCallback(() => {
+    // Strength only: cardio rows in `logged` go to Health as their own workouts.
+    if (health && nativeApp && workout && logged.some((row) => row.name !== "Cardio")) {
+      const end = Date.now();
+      if (sessionMinutes(workout.startedAt, end) !== null) {
+        void saveWorkoutToHealth({ kind: "strength", start: workout.startedAt, end });
+      }
+    }
+    setWorkout(null);
+    cancelRest();
+  }, [cancelRest, health, nativeApp, workout, logged]);
+
+  const startRest = useCallback((seconds: number) => {
+    const t = Date.now();
+    const end = t + seconds * 1000;
+    setNowMs(t);
+    setRestEndsAt(end);
+    void scheduleRestDone(new Date(end));
+  }, []);
+
+  useEffect(() => {
+    if (!workout && restEndsAt === null) return;
+    const id = setInterval(() => {
+      const t = Date.now();
+      setNowMs(t);
+      if (restEndsAt !== null && restRemaining(restEndsAt, t) === 0) {
+        setRestEndsAt(null);
+        void tapHaptic();
+      }
+      // A workout that crosses midnight belongs to the day it started; it ends there.
+      if (workout && localISODate(new Date(t)) !== workout.day) setWorkout(null);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [workout, restEndsAt]);
 
   const pickDay = useCallback(
     (d: string) => {
@@ -795,8 +1183,30 @@ export function useGymLog() {
             today: todayISO,
             units,
             signedIn: isSupabaseConfigured && Boolean(authed),
-            writer: LOG_WRITER,
+            writer: {
+              ...LOG_WRITER,
+              // With no signal, cardio waits in the offline queue like a manual entry.
+              logCardio: async (entry) => {
+                const res = await writeOrQueue(
+                  () => logCardio(entry),
+                  () => queueWrite(userIdRef.current, { kind: "cardio", payload: entry }),
+                  isOnline()
+                );
+                if (res === "queued") setPendingCount(pendingFor(userIdRef.current));
+              },
+            },
           });
+          // Health gets today's cardio as a workout that ended now and ran for its minutes.
+          if (p.type === "log_cardio" && health && nativeApp && p.minutes !== null && p.date === todayISO) {
+            const end = Date.now();
+            void saveWorkoutToHealth({
+              kind: "cardio",
+              start: end - p.minutes * 60_000,
+              end,
+              distanceKm: p.distanceKm ?? undefined,
+              cardioKind: p.kind.toLowerCase(),
+            });
+          }
           if (out.pickDay) pickDay(out.pickDay);
           if (out.cardio) setCardio(out.cardio);
           if (out.loggedToday) {
@@ -816,7 +1226,7 @@ export function useGymLog() {
         }
       });
     },
-    [msgs, authed, units, todayInfo.iso, pickDay, setProposalStatus]
+    [msgs, authed, units, todayInfo.iso, pickDay, setProposalStatus, health, nativeApp]
   );
 
   // "Confirm all" on a message with several cards; each still gets its own
@@ -901,6 +1311,8 @@ export function useGymLog() {
   /* eslint-enable react-hooks/set-state-in-effect */
 
   return {
+    pendingCount,
+    offlineMode,
     theme,
     toggleTheme: () => setTheme((t) => (t === "dark" ? "light" : "dark")),
     screen,
@@ -957,12 +1369,21 @@ export function useGymLog() {
     finishRecovery,
     reminders,
     setReminders,
+    health,
+    setHealth,
     nativeApp,
     syncing,
+    workoutStartedAt: workout?.startedAt ?? null,
+    startWorkout,
+    endWorkout,
+    restEndsAt,
+    startRest,
+    cancelRest,
+    nowMs,
     profile,
     saveCoachProfile,
     supabaseEnabled: isSupabaseConfigured,
-    signOut: () => void getSupabaseClient().auth.signOut(),
+    signOut: () => void signOut(),
     deleteAccount,
     aiConsent,
     setAiConsent,
