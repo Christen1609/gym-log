@@ -105,24 +105,30 @@ describe("writeOrQueue", () => {
 
   it("writes straight through when there is signal", async () => {
     let queued = false;
-    const res = await writeOrQueue(async () => {}, () => ((queued = true), 1), true);
+    const res = await writeOrQueue(async () => {}, () => ((queued = true), 1), () => true);
     expect(res).toBe("written");
     expect(queued).toBe(false);
   });
 
   it("queues instead of failing when the write has no signal", async () => {
-    const res = await writeOrQueue(async () => { throw offline; }, () => 1, false);
+    const res = await writeOrQueue(async () => { throw offline; }, () => 1, () => false);
     expect(res).toBe("queued");
   });
 
   it("rethrows when the write fails with no signal but nothing can queue it", async () => {
-    await expect(writeOrQueue(async () => { throw offline; }, () => null, false)).rejects.toBe(offline);
+    await expect(writeOrQueue(async () => { throw offline; }, () => null, () => false)).rejects.toBe(offline);
   });
 
   it("rethrows a server rejection without queueing", async () => {
     const denied = new Error("permission denied");
     let queued = false;
-    await expect(writeOrQueue(async () => { throw denied; }, () => ((queued = true), 1), true)).rejects.toBe(denied);
+    await expect(writeOrQueue(async () => { throw denied; }, () => ((queued = true), 1), () => true)).rejects.toBe(denied);
     expect(queued).toBe(false);
+  });
+
+  it("checks for signal after the write fails, not before it starts", async () => {
+    let online = true;
+    const res = await writeOrQueue(async () => { online = false; throw new Error("The operation was aborted"); }, () => 1, () => online);
+    expect(res).toBe("queued");
   });
 });

@@ -85,13 +85,14 @@ export function isNetworkError(err: unknown, online: boolean): boolean {
 export async function writeOrQueue(
   write: () => Promise<void>,
   queue: () => number | null,
-  online: boolean
+  online: () => boolean
 ): Promise<"written" | "queued"> {
   try {
     await write();
     return "written";
   } catch (err) {
-    if (!isNetworkError(err, online) || queue() === null) throw err;
+    // Signal is checked now, after the failure: it may have dropped mid-request.
+    if (!isNetworkError(err, online()) || queue() === null) throw err;
     return "queued";
   }
 }

@@ -1190,7 +1190,7 @@ export function useGymLog() {
                 const res = await writeOrQueue(
                   () => logCardio(entry),
                   () => queueWrite(userIdRef.current, { kind: "cardio", payload: entry }),
-                  isOnline()
+                  isOnline
                 );
                 if (res === "queued") setPendingCount(pendingFor(userIdRef.current));
               },
