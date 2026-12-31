@@ -13,7 +13,8 @@ describe("bumpVoiceUsage", () => {
   it("counts the clip through the database function and allows it under the cap", async () => {
     const seen: { fn?: string; args?: unknown } = {};
     expect(await bumpVoiceUsage(client({ data: 3, error: null }, seen), 100)).toEqual({ allowed: true, count: 3 });
-    expect(seen).toEqual({ fn: "bump_voice_usage", args: { cap: 100 } });
+    // The cap is never sent: a caller-supplied cap would let anyone reset their own count.
+    expect(seen).toEqual({ fn: "bump_voice_usage", args: {} });
   });
 
   it("allows the clip that reaches the cap exactly", async () => {

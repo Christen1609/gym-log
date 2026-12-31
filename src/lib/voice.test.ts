@@ -100,3 +100,48 @@ describe("nativeMicReady", () => {
     expect(await nativeMicReady()).toBe(false);
   });
 });
+
+describe("startRecording releases the microphone", () => {
+  const fakeStream = () => {
+    const track = { stopped: false, stop() { this.stopped = true; } };
+    return { track, stream: { getTracks: () => [track] } };
+  };
+
+  it("when the caller gave up while the permission prompt was open", async () => {
+    const { track, stream } = fakeStream();
+    const { vi } = await import("vitest");
+    const controller = new AbortController();
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia: async () => {
+          controller.abort();
+          return stream;
+        },
+      },
+    });
+    vi.stubGlobal("MediaRecorder", Object.assign(function () {}, { isTypeSupported: () => true }));
+    const { startRecording } = await import("@/lib/voiceRecorder");
+    await expect(startRecording({ signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(track.stopped).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("when the recorder can't be created", async () => {
+    const { track, stream } = fakeStream();
+    const { vi } = await import("vitest");
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => stream } });
+    vi.stubGlobal(
+      "MediaRecorder",
+      Object.assign(
+        function () {
+          throw new Error("no recorder");
+        },
+        { isTypeSupported: () => true }
+      )
+    );
+    const { startRecording } = await import("@/lib/voiceRecorder");
+    await expect(startRecording()).rejects.toThrow("no recorder");
+    expect(track.stopped).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});

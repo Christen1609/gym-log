@@ -33,6 +33,9 @@ export function MicButton({ state }: { state: GymLogState }) {
     stateRef.current = state;
   });
   const finishingRef = useRef(false);
+  // Aborted when the screen goes away or the mic is hidden, including while
+  // the permission prompt is still open (no Recording exists yet then).
+  const abortRef = useRef<AbortController | null>(null);
 
   const status = micStatus({
     authed: state.authed === true,
@@ -44,8 +47,25 @@ export function MicButton({ state }: { state: GymLogState }) {
     serverReady: state.voiceServerReady,
   });
 
+  const cancelAll = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    recRef.current?.cancel();
+    recRef.current = null;
+  };
+
   // Leaving the screen mid-recording releases the microphone.
-  useEffect(() => () => recRef.current?.cancel(), []);
+  useEffect(() => cancelAll, []);
+
+  // Signed out or lost the speech service mid-recording: stop and discard.
+  useEffect(() => {
+    if (status === "hidden") cancelAll();
+  }, [status]);
+  const [prevStatus, setPrevStatus] = useState(status);
+  if (status !== prevStatus) {
+    setPrevStatus(status);
+    if (status === "hidden") setPhase("idle");
+  }
 
   useEffect(() => {
     if (phase !== "recording") return;
@@ -85,12 +105,15 @@ export function MicButton({ state }: { state: GymLogState }) {
     setPhase("recording");
     setStartedAt(Date.now());
     setNow(Date.now());
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      recRef.current = await startRecording({ onLimit: () => void finish() });
+      recRef.current = await startRecording({ onLimit: () => void finish(), signal: controller.signal });
     } catch (err) {
       recRef.current = null;
-      setPhase("idle");
       const name = err instanceof Error ? err.name : "";
+      if (name === "AbortError") return; // the screen is gone; nothing to show
+      setPhase("idle");
       setMessage(name === "NotAllowedError" || name === "SecurityError" ? BLOCKED : VOICE_MESSAGES.unavailable);
     }
   };

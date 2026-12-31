@@ -11,7 +11,8 @@ export interface UsageClient {
 
 /** Counts one clip for the signed-in user. Refuses when over the cap or when the count can't be recorded. */
 export async function bumpVoiceUsage(client: UsageClient, cap: number): Promise<{ allowed: boolean; count: number }> {
-  const { data, error } = await client.rpc("bump_voice_usage", { cap });
+  // The cap is compared here, never sent: the function only counts.
+  const { data, error } = await client.rpc("bump_voice_usage", {});
   if (error || typeof data !== "number") return { allowed: false, count: 0 };
   return { allowed: data <= cap, count: data };
 }

@@ -19,6 +19,10 @@ const TENS: Record<string, number> = {
 // Whole-phrase fillers, longest first so "i just did" goes before "i did".
 const FILLERS = ["i just did", "i have done", "i did", "um", "umm", "uh", "uhh", "erm", "er", "hmm"];
 
+// What Whisper tends to "hear" in silence or gym noise. A whole transcript of
+// one of these means nothing was said.
+const SILENCE_GUESSES = new Set(["thank you", "thanks", "thank you very much", "thanks for watching", "you", "bye", "bye bye"]);
+
 // Same test parseLog uses, so a spoken question goes to the coach untouched.
 const QUESTION = /\?|^(what|why|how|should|am|is|are|can|when|do|does|give|tell)\b/;
 
@@ -56,6 +60,11 @@ function wordsToDigits(words: string[]): string[] {
       if (cur in TENS && total % 100 === 0) {
         total += TENS[cur];
         tensOpen = true;
+        i++;
+      } else if (cur in ONES && total === 0 && !sawHundred && ONES[cur] > 0 && ONES[cur] < 10 && words[i + 1] in TENS) {
+        // "one twenty five" is how lifters say 125: a digit then a tens word means hundreds.
+        total = ONES[cur] * 100;
+        sawHundred = true;
         i++;
       } else if (cur in ONES && (tensOpen ? ONES[cur] > 0 && ONES[cur] < 10 : total % 100 === 0)) {
         total += ONES[cur];
@@ -96,6 +105,7 @@ export function tidySpoken(text: string): string {
 
   let t = trimmed.toLowerCase();
   t = t.replace(/\.(?!\d)/g, " "); // sentence full stops, not decimals
+  t = t.replace(/([a-z])-(?=[a-z])/g, "$1 "); // "sixty-two" → "sixty two"
   t = t.replace(/,/g, " , ");
   t = stripFillers(t);
   t = wordsToDigits(t.split(/\s+/).filter(Boolean)).join(" ");
@@ -109,14 +119,43 @@ export function tidySpoken(text: string): string {
   t = t.replace(/\bfor\s+(\d+x\d+)/g, "$1");
   t = t.replace(/\b(?:at\s+)?rpe\s+(\d+(?:\.\d+)?)/g, "@$1");
 
-  t = t.replace(/\s*,\s*(?=\d+x\d+)/g, " ");
-  return t.replace(/\s+,/g, ",").replace(/\s+/g, " ").trim();
+  return arrange(t);
+}
+
+// Bits of a set that carry no words of their own.
+const SET_TOKENS = /\d+x\d+|\d+(?:\.\d+)?(?:kg)?|@\d+(?:\.\d+)?|\b(?:at|reps?|sets?|rpe|for)\b/g;
+const onlySetTokens = (segment: string) => segment.replace(SET_TOKENS, "").trim() === "";
+
+/**
+ * Puts a tidied line in the order the log reader expects: exercise, weight,
+ * sets×reps, RPE, then ", note". Whisper's commas are dropped unless what
+ * follows them is real words, and a weight said after the sets
+ * ("3x5 at 80") is moved in front so it isn't read as the set count.
+ */
+function arrange(t: string): string {
+  const segments = t.split(",").map((s) => s.trim()).filter(Boolean);
+  const main = [segments[0] ?? ""];
+  const notes: string[] = [];
+  for (const seg of segments.slice(1)) (onlySetTokens(seg) ? main : notes).push(seg);
+
+  let line = main.join(" ");
+  const setsReps = line.match(/\b\d+x\d+\b/);
+  if (setsReps) {
+    line = line.replace(setsReps[0], " ");
+    const weight = line.match(/(?:\bat\s+)?(?<!@)\b(\d+(?:\.\d+)?(?:kg)?)(?![\d.])/);
+    line =
+      weight && weight.index !== undefined
+        ? `${line.slice(0, weight.index)}${weight[1]} ${setsReps[0]}${line.slice(weight.index + weight[0].length)}`
+        : `${line} ${setsReps[0]}`;
+  }
+  line = line.replace(/\s+/g, " ").trim();
+  return notes.length ? `${line}, ${notes.join(", ")}` : line;
 }
 
 /** True when nothing but silence or filler was heard. */
 export function isBlankTranscript(text: string): boolean {
-  const t = stripFillers(text.toLowerCase().replace(/[^a-z0-9\s]/g, " "));
-  return t.trim() === "";
+  const t = stripFillers(text.toLowerCase().replace(/[^a-z0-9\s]/g, " ")).replace(/\s+/g, " ").trim();
+  return t === "" || SILENCE_GUESSES.has(t);
 }
 
 export type SpokenRoute = { kind: "blank" } | { kind: "set"; text: string } | { kind: "coach"; text: string };

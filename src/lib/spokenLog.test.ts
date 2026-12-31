@@ -11,6 +11,14 @@ describe("tidySpoken", () => {
     ["um I did row sixty for three by eight", "row 60 3x8"],
     ["bench 185 pounds 3 sets of 5", "bench 83.9kg 3x5"],
     ["bench eighty kilos three sets of five, felt heavy", "bench 80kg 3x5, felt heavy"],
+    ["bench one twenty five kilos three sets of five", "bench 125kg 3x5"],
+    ["squat one forty kilos one set of five", "squat 140kg 1x5"],
+    ["bench two twenty five pounds five sets of five", "bench 102.1kg 5x5"],
+    ["bench three sets of five at eighty", "bench 80 3x5"],
+    ["overhead press sixty-two and a half kilos three sets of five", "overhead press 62.5kg 3x5"],
+    ["Bench, 80 kilos, 3 sets of 5.", "bench 80kg 3x5"],
+    ["Squat 100 kilos, 5 reps for 3 sets, RPE 8.", "squat 100kg 3x5 @8"],
+    ["Bench, 80 kilos, 3 sets of 5, felt heavy", "bench 80kg 3x5, felt heavy"],
   ];
 
   for (const [spoken, line] of sets) {
@@ -39,6 +47,9 @@ describe("isBlankTranscript", () => {
   });
   it("treats empty text as blank", () => {
     expect(isBlankTranscript("")).toBe(true);
+  });
+  it.each(["Thank you.", "you", "Thanks for watching!", "Bye."])("treats Whisper's silence guess %j as blank", (t) => {
+    expect(isBlankTranscript(t)).toBe(true);
   });
   it("treats a real word as not blank", () => {
     expect(isBlankTranscript("bench")).toBe(false);

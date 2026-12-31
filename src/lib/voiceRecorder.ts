@@ -51,13 +51,26 @@ export interface Recording {
  * onLimit, so the caller can collect the clip with stop(). Rejects if the mic
  * is blocked or unavailable.
  */
-export async function startRecording(opts: { maxMs?: number; onLimit?: () => void } = {}): Promise<Recording> {
+export async function startRecording(
+  opts: { maxMs?: number; onLimit?: () => void; signal?: AbortSignal } = {}
+): Promise<Recording> {
   const mimeType = pickMimeType((t) => MediaRecorder.isTypeSupported(t));
   if (!mimeType) throw new Error("Recording isn't supported here");
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const recorder = new MediaRecorder(stream, { mimeType });
-  const chunks: Blob[] = [];
   const release = () => stream.getTracks().forEach((t) => t.stop());
+  // The caller may have gone (screen left, mic hidden) while the permission prompt was up.
+  if (opts.signal?.aborted) {
+    release();
+    throw new DOMException("Recording cancelled", "AbortError");
+  }
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(stream, { mimeType });
+  } catch (err) {
+    release();
+    throw err;
+  }
+  const chunks: Blob[] = [];
 
   const done = new Promise<Blob>((resolve) => {
     recorder.ondataavailable = (e) => {
