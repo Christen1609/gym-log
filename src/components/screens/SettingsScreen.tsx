@@ -260,7 +260,7 @@ export function SettingsScreen({ state }: { state: GymLogState }) {
         <div className="card" style={{ padding: 16, marginBottom: 11, gap: 10 }}>
           <div>
             <div style={{ fontSize: 14.5, fontWeight: 600 }}>AI coach</div>
-            <div style={{ fontSize: 11.5, opacity: 0.55 }}>Sends your log and chat to Google Gemini</div>
+            <div style={{ fontSize: 11.5, opacity: 0.55 }}>Sends your log and chat to Google Gemini, and voice clips to Groq to be written down (not stored)</div>
           </div>
           <div className="seg2">
             <button data-active={state.aiConsent === "granted" ? "true" : "false"} onClick={() => state.setAiConsent("granted")}>

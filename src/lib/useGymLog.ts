@@ -78,7 +78,9 @@ import {
   scheduleRestDone,
   tapHaptic,
 } from "@/lib/nativeExtras";
-import { requestHealth, saveWorkoutToHealth, setWidgetData } from "@/lib/nativeBridge";
+import { nativeMicReady as readNativeMicReady, requestHealth, saveWorkoutToHealth, setWidgetData } from "@/lib/nativeBridge";
+import { routeSpoken } from "@/lib/spokenLog";
+import { voiceServerReady as readVoiceServerReady } from "@/lib/transcribeClient";
 import {
   TOKEN_KEY as NOTION_TOKEN_KEY,
   deleteOauthConnection,
@@ -280,6 +282,27 @@ export function useGymLog() {
 
   const [raw, setRaw] = useState("");
   const [parsed, setParsed] = useState<ReturnType<typeof parseLog>>(null);
+  // Voice logging: whether the parse sheet came from speech, plus what the mic
+  // needs to know to show itself (signal, a speech key on the server, and an
+  // iPhone app build with the microphone permission).
+  const [rawFromVoice, setRawFromVoice] = useState(false);
+  const [online, setOnline] = useState(isOnline);
+  const [voiceServerReady, setVoiceServerReady] = useState(false);
+  const [nativeMicReady, setNativeMicReady] = useState(false);
+
+  useEffect(() => {
+    const update = () => setOnline(isOnline());
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    let live = true;
+    void readVoiceServerReady().then((v) => live && setVoiceServerReady(v));
+    void readNativeMicReady().then((v) => live && setNativeMicReady(v));
+    return () => {
+      live = false;
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
 
   const [logged, setLogged] = useState<LoggedSet[]>([]);
   const [activeEx, setActiveEx] = useState("Bench Press");
@@ -760,10 +783,30 @@ export function useGymLog() {
       if (p) {
         setParsed(p);
         setRaw(trimmed);
+        setRawFromVoice(false);
         setSheet("parse");
       } else {
         say(trimmed);
       }
+    },
+    [say]
+  );
+
+  // A transcript from the mic: same confirm panel or coach as typed text, but the
+  // panel shows the lifter's own words while the numbers come from the tidied line.
+  const submitSpoken = useCallback(
+    (transcript: string): "sheet" | "coach" | "blank" => {
+      const route = routeSpoken(transcript);
+      if (route.kind === "blank") return "blank";
+      if (route.kind === "coach") {
+        say(route.text);
+        return "coach";
+      }
+      setParsed(parseLog(route.text));
+      setRaw(transcript.trim());
+      setRawFromVoice(true);
+      setSheet("parse");
+      return "sheet";
     },
     [say]
   );
@@ -1411,6 +1454,11 @@ export function useGymLog() {
     raw,
     parsed,
     confirmSave,
+    submitSpoken,
+    rawFromVoice,
+    online,
+    voiceServerReady,
+    nativeMicReady,
   };
 }
 

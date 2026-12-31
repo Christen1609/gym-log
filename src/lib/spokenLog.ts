@@ -3,6 +3,8 @@
 // Plain code on purpose: the app's numbers never come from an AI.
 // "bench eighty kilos three sets of five" → "bench 80kg 3x5".
 
+import { parseLog } from "@/lib/gymlog";
+
 const LB_TO_KG = 0.45359237;
 
 const ONES: Record<string, number> = {
@@ -115,4 +117,18 @@ export function tidySpoken(text: string): string {
 export function isBlankTranscript(text: string): boolean {
   const t = stripFillers(text.toLowerCase().replace(/[^a-z0-9\s]/g, " "));
   return t.trim() === "";
+}
+
+export type SpokenRoute = { kind: "blank" } | { kind: "set"; text: string } | { kind: "coach"; text: string };
+
+/**
+ * Where a transcript goes: nowhere if nothing was said, the confirm panel if it
+ * reads as one set, otherwise the coach, in the lifter's own words (the coach
+ * reads natural speech better than a half-tidied line).
+ */
+export function routeSpoken(transcript: string): SpokenRoute {
+  if (isBlankTranscript(transcript)) return { kind: "blank" };
+  const tidy = tidySpoken(transcript);
+  if (parseLog(tidy)) return { kind: "set", text: tidy };
+  return { kind: "coach", text: transcript.trim() };
 }

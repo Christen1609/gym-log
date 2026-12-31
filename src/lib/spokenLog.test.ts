@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseLog } from "@/lib/gymlog";
-import { isBlankTranscript, tidySpoken } from "@/lib/spokenLog";
+import { isBlankTranscript, routeSpoken, tidySpoken } from "@/lib/spokenLog";
 
 describe("tidySpoken", () => {
   const sets: [string, string][] = [
@@ -42,5 +42,20 @@ describe("isBlankTranscript", () => {
   });
   it("treats a real word as not blank", () => {
     expect(isBlankTranscript("bench")).toBe(false);
+  });
+});
+
+describe("routeSpoken", () => {
+  it("does nothing with filler-only speech", () => {
+    expect(routeSpoken("um")).toEqual({ kind: "blank" });
+  });
+  it("sends one recognisable set to the confirm panel as a tidy line", () => {
+    expect(routeSpoken("bench eighty kilos three sets of five")).toEqual({ kind: "set", text: "bench 80kg 3x5" });
+  });
+  it("hands anything else to the coach in the lifter's own words", () => {
+    expect(routeSpoken(" did bench 80 for 5 three times then rows ")).toEqual({
+      kind: "coach",
+      text: "did bench 80 for 5 three times then rows",
+    });
   });
 });
