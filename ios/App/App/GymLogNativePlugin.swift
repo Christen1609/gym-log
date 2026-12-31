@@ -10,11 +10,20 @@ public class GymLogNativePlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(#selector(requestHealth(_:)), returnType: .promise),
         CAPPluginMethod(#selector(saveWorkout(_:)), returnType: .promise),
-        CAPPluginMethod(#selector(setWidgetData(_:)), returnType: .promise)
+        CAPPluginMethod(#selector(setWidgetData(_:)), returnType: .promise),
+        CAPPluginMethod(#selector(capabilities(_:)), returnType: .promise)
     ]
 
     private let healthStore = HKHealthStore()
     private let appGroup = "group.com.christen1609.gymlog"
+
+    // MARK: - Capabilities
+
+    /// What this app build supports. The web app is shared with older builds, so it asks
+    /// before using anything that needs a newer Info.plist (micReady: NSMicrophoneUsageDescription).
+    @objc func capabilities(_ call: CAPPluginCall) {
+        call.resolve(["micReady": true])
+    }
 
     // MARK: - HealthKit
 

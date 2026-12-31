@@ -93,3 +93,10 @@ describe("voiceServerReady", () => {
     expect(await voiceServerReady(fetchImpl)).toBe(false);
   });
 });
+
+describe("nativeMicReady", () => {
+  it("is false outside the iPhone app", async () => {
+    const { nativeMicReady } = await import("@/lib/nativeBridge");
+    expect(await nativeMicReady()).toBe(false);
+  });
+});

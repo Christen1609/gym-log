@@ -36,6 +36,8 @@
 	<string>Gym Log doesn&apos;t read your Health data; iOS asks for this alongside saving workouts.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Gym Log saves the workouts you log to Apple Health, if you turn it on in Settings.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Gym Log listens only while you tap the mic, to write down the set you say.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
