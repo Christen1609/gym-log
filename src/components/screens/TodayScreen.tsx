@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/IconSprite";
+import { MicButton } from "@/components/MicButton";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { formatClock, restRemaining } from "@/lib/gymlog";
 import type { GymLogState } from "@/lib/useGymLog";
@@ -286,6 +287,7 @@ export function TodayScreen({ state }: { state: GymLogState }) {
               </span>
             )}
           </div>
+          <MicButton state={state} />
           <button
             className="btn btn-primary btn-icon"
             onClick={send}

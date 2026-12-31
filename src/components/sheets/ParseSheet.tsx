@@ -36,7 +36,10 @@ export function ParseSheet({ state }: { state: GymLogState }) {
           </div>
           <span className="micro">Parsed — check before saving</span>
         </div>
-        <p style={{ margin: "0 0 14px", fontSize: 12.5, opacity: 0.5, fontStyle: "italic" }}>“{state.raw}”</p>
+        <p style={{ margin: "0 0 14px", fontSize: 12.5, opacity: 0.5, fontStyle: "italic", display: "flex", alignItems: "center", gap: 6 }}>
+          {state.rawFromVoice && <Icon name="mic" size={13} style={{ flex: "none" }} />}
+          {state.rawFromVoice ? "You said: " : ""}“{state.raw}”
+        </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 8 }}>
           {fields.map((f) => (
             <div

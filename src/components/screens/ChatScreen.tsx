@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Icon } from "@/components/IconSprite";
+import { MicButton } from "@/components/MicButton";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { proposalText } from "@/lib/coachActions";
 import type { GymLogState, ProposalCard } from "@/lib/useGymLog";
@@ -177,6 +178,7 @@ export function ChatScreen({ state }: { state: GymLogState }) {
           placeholder="Ask the coach…"
           style={{ flex: 1, minHeight: 46, fontSize: 14.5 }}
         />
+        <MicButton state={state} />
         <button
           className="btn btn-primary btn-icon"
           onClick={send}

@@ -17,6 +17,8 @@ interface GymLogNativePlugin {
   requestHealth(): Promise<{ granted: boolean }>;
   saveWorkout(opts: SaveWorkoutOptions): Promise<void>;
   setWidgetData(opts: { nextDay: string; lastTrainingISO: string | null }): Promise<void>;
+  /** Added with the microphone permission line; older app builds don't have it. */
+  capabilities(): Promise<{ micReady?: boolean }>;
 }
 
 const GymLogNative = registerPlugin<GymLogNativePlugin>("GymLogNative");
@@ -56,5 +58,20 @@ export async function setWidgetData(nextDay: string, lastTrainingISO: string | n
     await GymLogNative.setWidgetData({ nextDay, lastTrainingISO });
   } catch (err) {
     console.warn("setWidgetData failed", err);
+  }
+}
+
+/**
+ * Whether this iPhone app build can use the microphone. Builds from before
+ * voice logging lack both the permission line (iOS would close the app) and
+ * this method, so a missing method means no.
+ */
+export async function nativeMicReady(): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    const res = await GymLogNative.capabilities();
+    return res.micReady === true;
+  } catch {
+    return false;
   }
 }

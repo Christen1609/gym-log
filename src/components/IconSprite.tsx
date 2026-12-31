@@ -12,6 +12,10 @@ export function IconSprite() {
         <symbol id="i-back" viewBox="0 0 24 24">
           <path d="m12 19-7-7 7-7M19 12H5" />
         </symbol>
+        <symbol id="i-mic" viewBox="0 0 24 24">
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+        </symbol>
         <symbol id="i-up" viewBox="0 0 24 24">
           <path d="m5 12 7-7 7 7M12 19V5" />
         </symbol>

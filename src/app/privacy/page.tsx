@@ -39,7 +39,7 @@ export default function PrivacyPage() {
         ← Back to Gym Log
       </Link>
       <h1>Privacy policy</h1>
-      <p className="muted">Last updated 2026-11-11</p>
+      <p className="muted">Last updated 2026-12-31</p>
 
       <p>
         Gym Log is a personal workout logger with an optional AI coach. This page explains what the app stores, who
@@ -53,6 +53,7 @@ export default function PrivacyPage() {
         <li>Cardio sessions you log.</li>
         <li>Your profile, including any injuries or limitations you choose to list.</li>
         <li>Your chat with the coach.</li>
+        <li>How many voice clips you send each day (not the audio itself), if you use voice logging.</li>
         <li>Your Notion connection, if you connect Notion to import workouts.</li>
       </ul>
 
@@ -69,6 +70,11 @@ export default function PrivacyPage() {
           nothing is sent to Gemini. When you allow it, the coach sends your training log, your profile (including
           injuries you list) and the chat to Google to write its answer. When you import a workout log, its text is
           also sent to Google to read it; without your permission the app reads it with its built-in parser instead.
+        </li>
+        <li>
+          <strong>Groq</strong> receives a voice clip only when you tap the mic to speak a set, and only if you allowed
+          the AI coach. Groq writes down the words and the clip is not stored by Gym Log. What you said then goes
+          through the same check-before-saving step as typed text.
         </li>
         <li>
           <strong>Notion</strong> is contacted only if you connect it. Your Notion connection is stored with your
