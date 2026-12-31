@@ -19,6 +19,8 @@ describe("tidySpoken", () => {
     ["Bench, 80 kilos, 3 sets of 5.", "bench 80kg 3x5"],
     ["Squat 100 kilos, 5 reps for 3 sets, RPE 8.", "squat 100kg 3x5 @8"],
     ["Bench, 80 kilos, 3 sets of 5, felt heavy", "bench 80kg 3x5, felt heavy"],
+    // Real Groq Whisper output for "bench eighty kilos, three sets of five, at RPE eight".
+    [" Bench 80 kilos, 3 sets of 5, at RPE8.", "bench 80kg 3x5 @8"],
   ];
 
   for (const [spoken, line] of sets) {

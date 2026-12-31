@@ -117,7 +117,7 @@ export function tidySpoken(text: string): string {
   t = t.replace(/\b(\d+)\s+reps?\s+(?:for|x|times)\s+(\d+)\s+sets?\b/g, "$2x$1");
   t = t.replace(/\b(\d+)\s+(?:by|times|x)\s+(\d+)\b/g, "$1x$2");
   t = t.replace(/\bfor\s+(\d+x\d+)/g, "$1");
-  t = t.replace(/\b(?:at\s+)?rpe\s+(\d+(?:\.\d+)?)/g, "@$1");
+  t = t.replace(/\b(?:at\s+)?rpe\s*(\d+(?:\.\d+)?)/g, "@$1");
 
   return arrange(t);
 }
